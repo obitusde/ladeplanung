@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <!--
   Ladeplanung Cupra Born — PWA
+  Version 0.47.0 — Übergabe aus der App „Fahrtenbuch" (Christof 26.12.2026: Aufzeichnung läuft nur noch dort): „Laden planen"
+                   öffnet die App mit #akku=…; Akku jetzt, Ort und echter Verbrauch seit dem Laden kommen von dort. Der
+                   Adapter wird hier dabei ausgeschaltet (er verträgt nur eine Verbindung). Oben „Ankunft" (Ankunft und Stau)
+                   statt „Fahrt"; die Fahrt-Ansicht steht bis zum Aufräumen im Menü.
   Version 0.46.0 — Liste kompakter (Christof 27.10.2026, 1a 2a): Ladepunkte „4×300 kW", Preis ohne Umbruch, App-Link nur
                    „App ›" (klein), Notiz gelb hinterlegt.
   Version 0.45.0 — Station mit Umweg über 15 min (auf dieser Strecke und Richtung) grau wie „nicht erreichbar", auf der Karte
@@ -335,8 +339,8 @@
     .alle-knoepfe .knopf { flex: 1; min-height: 44px; font-size: 17px; }
 
     /* Fahrt live (v0.34.0): immer dunkel (OLED: Schwarz = Pixel aus), Werte farbig je Bedeutung, alle ≥ 7:1 auf Schwarz */
-    header #reise-knopf { flex: none; padding: 0 12px; }
-    header #reise-knopf.laeuft { border-color: #5ee38b; color: #5ee38b; }
+    header #ankunft-knopf { flex: none; padding: 0 12px; }
+    #reise-knopf.laeuft { border-color: #5ee38b; color: #5ee38b; }
     #reise-seite { position: fixed; inset: 0; z-index: 5; overflow-y: auto; background: #000; color: #f2f2f2;
       padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 12px); }
     .reise-kopf { display: flex; gap: 10px; align-items: center; padding: 8px 10px; }
@@ -477,7 +481,7 @@
       <select id="ueber" class="ort" aria-label="über" hidden></select>
       <button id="standort" class="knopf haupt" type="button">Standort</button>
       <button id="karte-knopf" class="knopf" type="button" aria-label="Karte: Weg zur nächsten Station">Karte</button>
-      <button id="reise-knopf" class="knopf" type="button" aria-label="Fahrt: Statistik der laufenden Fahrt">Fahrt</button>
+      <button id="ankunft-knopf" class="knopf" type="button" aria-label="Ankunft und Stau">Ankunft</button>
     </div>
   </header>
 
@@ -722,6 +726,7 @@
       <button type="button" class="knopf" data-m="adhoc">↪ Route ab hier</button>
       <a id="m-neu" class="knopf" href="#" target="_blank" rel="noopener">＋ Ladepunkt hinzufügen</a>
       <a id="m-route" class="knopf" href="#" target="_blank" rel="noopener">＋ Route hinzufügen</a>
+      <button type="button" id="reise-knopf" class="knopf" data-m="reise">⏱ Fahrt live (jetzt im Fahrtenbuch)</button>
       <button type="button" class="knopf" data-m="einstellungen">⚙ Einstellungen</button>
       <button type="button" class="knopf" data-m="simulation">⌖ Simulation</button>
       <button type="button" class="knopf" data-m="preise">€ Ladepreise</button>
@@ -807,7 +812,7 @@
   <script>
     'use strict';
 
-    const APP_VERSION = '0.46.0';
+    const APP_VERSION = '0.47.0';
     const QUER_MAX_KM = 10;         // darüber: Luftlinien-Hinweis (passend zum 10-km-Korridor der Zuordnung)
     const AUSBLENDEN_KM = 1;        // Punkte bis 1 km voraus ausblenden — dort steht man gerade
     const ERDRADIUS_KM = 6371.0088;
@@ -1105,6 +1110,8 @@
     let fremde = null;       // fremde.json (Migrol/Tesla aus den Bundesdaten) – nur bei „Route ab hier"
     let detailEintrag = null;
     let letzteAnsicht = null;   // { route, erg, pos, planPos } der zuletzt gezeichneten Liste – für die Karte
+    const UEBERGABE_MAX_MS = 24 * 3600e3;        // Akkustand aus dem Fahrtenbuch höchstens so alt
+    const UEBERGABE_VERBRAUCH_MS = 3 * 3600e3;   // „Verbrauch heute" daraus gilt so lange
     const LETZTER_STANDORT_MAX_MS = 24 * 3600e3;
     let adhocRoute = (() => {
       try { return JSON.parse(localStorage.getItem(ADHOC_SPEICHER) || 'null'); } catch (e) { return null; }
@@ -1117,6 +1124,7 @@
         einst: { geschwindigkeit: 120, zusatzgewicht: 0, temperatur: '', reserve: 10, obd: false },
         adapter: null,   // { soc, bms, zeit } — letzter Wert vom OBD-Adapter
         wetter: null,    // { temp, zeit, lat, lon }
+        uebergabe: null, // { akku, zeit, lat, lon, seit_prozent, seit_km } — letzter Stand aus der App „Fahrtenbuch"
         fahrt: null,     // { start_soc, start_zeit, start_lat, start_lon, route, route_name, richtung, start: {km, hm_hin, hm_rueck, q} }
         ankunft: null,   // { url, zeit, anzahl } — Seite „Messwerte" geöffnet, zur Erinnerung
         messung: null,   // letzter Akkuwert als Messpunkt { soc, zeit, lat, lon, km_stand, route, richtung, km, hm_hin, hm_rueck, q }
@@ -1456,6 +1464,10 @@
      */
     let tagesCache = { schluessel: '', wert: null, stuecke: [] };
     function tagesKorrektur() {
+      if (daten && modell) {
+        const u = uebergabeKorrektur();
+        if (u) { tagesCache = { schluessel: '', wert: null, stuecke: [] }; return u; }
+      }
       const r = zustand.reise;
       if (!r || r.ende || !daten || !modell) return null;
       const letzt = r.punkte[r.punkte.length - 1];
@@ -1978,6 +1990,74 @@
       if (pr.q > QUER_MAX_KM) toast('Hinweis: Start liegt abseits der Route – die Prognose ist ungenau');
     }
 
+    // -----------------------------------------------------------------------
+    // Übergabe aus der App „Fahrtenbuch" (26.12.2026): …/ladeplanung/#akku=62&zeit=<ms>&lat=&lon=&seit_prozent=21.4&seit_km=78
+    // Alles steht hinter dem #, geht also nicht an den Server.
+    // -----------------------------------------------------------------------
+
+    /** Übergabe aus der Adresse lesen; null, wenn keine oder unbrauchbar. */
+    function liesUebergabe(hash) {
+      const q = new URLSearchParams(String(hash || '').replace(/^#/, ''));
+      const zahl = (name, min, max) => {
+        const t = q.get(name), n = Number(t);
+        return t !== null && t.trim() !== '' && isFinite(n) && n >= min && n <= max ? n : null;
+      };
+      const akku = zahl('akku', 1, 100), zeit = zahl('zeit', Date.now() - UEBERGABE_MAX_MS, Date.now() + 5 * 60e3);
+      if (akku === null || zeit === null) return null;
+      const lat = zahl('lat', -90, 90), lon = zahl('lon', -180, 180);
+      const prozent = zahl('seit_prozent', 0, 100), km = zahl('seit_km', 1, 1000);
+      const mitOrt = lat !== null && lon !== null, mitVerbrauch = prozent !== null && km !== null;
+      return { akku: Math.round(akku), zeit, lat: mitOrt ? lat : null, lon: mitOrt ? lon : null,
+        seit_prozent: mitVerbrauch ? prozent : null, seit_km: mitVerbrauch ? km : null };
+    }
+
+    /** Akku, Ort und Verbrauch übernehmen. Kein Messstück: die Messwerte schickt das Fahrtenbuch selbst. */
+    function uebernimmUebergabe() {
+      if (!/[#&]akku=/.test(location.hash)) return;
+      const u = liesUebergabe(location.hash);
+      history.replaceState(history.state, '', location.pathname + location.search);   // Neuladen übernimmt nicht nochmal
+      if (!u) { toast('Akkustand aus dem Fahrtenbuch ist unbrauchbar oder zu alt'); return; }
+      zustand.sim.aktiv = false;
+      const adapterAus = zustand.einst.obd;
+      zustand.einst.obd = false;
+      if (u.lat !== null && (!zustand.letzterStandort || zustand.letzterStandort.zeit < u.zeit)) {
+        zustand.letzterStandort = { lat: u.lat, lon: u.lon, genauigkeit: null, zeit: u.zeit };
+        gps = null;
+      }
+      const pos = u.lat !== null ? u : aktuellePosition();
+      zustand.uebergabe = u;
+      if (pos) {
+        const route = aktuelleRoute(), pr = projiziere(route.linie, pos.lat, pos.lon, lat0Von(route));
+        const nah = pr.q <= QUER_MAX_KM;   // weit weg von der Strecke: Akku gilt unverändert ab dem Startort
+        zustand.fahrt = {
+          start_soc: u.akku, start_zeit: new Date(u.zeit).toISOString(), start_lat: pos.lat, start_lon: pos.lon, quelle: 'Fahrtenbuch',
+          route: nah ? route.id : null, route_name: nah ? route.name : '', richtung: zustand.richtung,
+          start: { km: pr.km, hm_hin: pr.hm_hin, hm_rueck: pr.hm_rueck, q: pr.q },
+        };
+        zustand.messung = null;
+      }
+      merkeReiseAkku(u.akku, 'Fahrtenbuch');
+      speichere();
+      render();
+      toast(pos ? 'Akku ' + u.akku + ' % von ' + uhrzeit(u.zeit) + ' übernommen' + (adapterAus ? ' – Adapter hier ausgeschaltet' : '')
+        : 'Standort fehlt – Akku ' + u.akku + ' % bitte oben eintragen');
+    }
+
+    /** Echter Verbrauch seit dem Losfahren oder letzten Laden (Fahrtenbuch) gegen das Modell auf denselben km der Strecke. */
+    function uebergabeKorrektur() {
+      const u = zustand.uebergabe;
+      if (!u || u.seit_km === null || u.lat === null || !zustand.fahrt || Date.now() - u.zeit > UEBERGABE_VERBRAUCH_MS) return null;
+      const route = aktuelleRoute(), l = route.linie, hin = zustand.richtung === 'hin';
+      const bis = projiziere(l, u.lat, u.lon, lat0Von(route));
+      if (bis.q > 2) return null;
+      const vonKm = hin ? bis.km - u.seit_km : bis.km + u.seit_km;
+      if (vonKm < l[0][2] - 5 || vonKm > l[l.length - 1][2] + 5) return null;   // nicht auf dieser Strecke gefahren
+      const km = Math.max(l[0][2], Math.min(l[l.length - 1][2], vonKm));
+      const mod = modellProzent(route, zustand.richtung, { km, ...punktWerte(route, km) }, bis);
+      if (!(mod >= TAG_MIN_PROZENT) || !(u.seit_prozent > 0)) return null;
+      return { faktor: Math.max(TAG_FAKTOR_MIN, Math.min(TAG_FAKTOR_MAX, u.seit_prozent / mod)), echt: u.seit_prozent, modell: mod, km: u.seit_km, stuecke: [] };
+    }
+
     /**
      * Jeder Akkuwert (Eingabe „Akku jetzt" oder Adapter) ist ein Messpunkt (Christof, 17.10.2026: statt „Fahrt beenden").
      * Zwischen zwei Punkten auf derselben Route und Richtung, ab 50 km und ohne Laden dazwischen, entsteht ein Messstück
@@ -2252,6 +2332,7 @@
      */
     function pruefeAutoStart(pos) {
       if (!pos || pos.sim || pos.alt || zustand.sim.aktiv || !daten) return;
+      if (zustand.uebergabe && Date.now() - zustand.uebergabe.zeit < UEBERGABE_MAX_MS) return;   // Fahrtenbuch zeichnet auf
       const r = zustand.reise;
       if (r && (!r.ende || Date.now() - r.ende < 30 * 60e3)) return;   // läuft, oder eben angekommen
       const route = aktuelleRoute();
@@ -2489,6 +2570,21 @@
         a.ladeS ? 'Laden ≈ ' + Math.round(a.ladeS / 60) + ' min' : 'ohne Laden'].filter(Boolean).join(' · ');
     }
 
+    let nurAnkunft = false;   // „Ankunft" ohne die Fahrt-Ansicht darunter → Zurück schließt alles
+
+    /** Knopf „Ankunft": „Ankunft und Stau" direkt von der Liste aus, mit einer TomTom-Abfrage (höchstens alle 10 min). */
+    async function zeigeAnkunft() {
+      if (!aktuelleAnkunft()) { toast('Ankunft geht erst, wenn du auf der Strecke bist'); return; }
+      nurAnkunft = true;
+      $('reise-seite').hidden = $('reise-detail').hidden = false;
+      history.pushState({ ankunft: true }, '');
+      nachVorn('reise-seite');
+      const zeige = () => { const a = aktuelleAnkunft(); if (a && nurAnkunft && !$('reise-detail').hidden) zeigeAnkunftDetail(a); };
+      zeige();
+      await pruefeVerkehr();
+      zeige();
+    }
+
     /** Untermenü „Ankunft und Stau" in der Fahrt-Ansicht (Christof: wenig auf einer Seite, Details in Untermenüs). */
     function zeigeAnkunftDetail(a) {
       const box = $('reise-detail-inhalt');
@@ -2512,7 +2608,7 @@
       } else if (a.tomtom) box.append(el('p', 'reise-detail-text', 'Auf dem Rest der Strecke meldet TomTom keinen Stau.'));
       const v = zustand.verkehr;
       if (v && v.fehler) box.append(el('p', 'reise-detail-text', v.fehler));
-      box.append(el('p', 'reise-detail-text', 'Stau gilt für jetzt – bis du dort bist, kann er weg oder neu sein. Neu abgefragt wird alle 10 min, solange die Fahrt-Ansicht offen ist. ' +
+      box.append(el('p', 'reise-detail-text', 'Stau gilt für jetzt – bis du dort bist, kann er weg oder neu sein. Neu abgefragt wird höchstens alle 10 min. ' +
         'TomTom diesen Monat: ' + tomtomStand('routing') + ' von ' + TOMTOM_GRENZE.routing + ' Abfragen.'));
       if (tomtomSchluessel()) {
         const k = el('button', 'knopf', 'Jetzt neu abfragen');
@@ -3007,6 +3103,7 @@
 
     function verwerfeFahrt() {
       zustand.fahrt = null;
+      zustand.uebergabe = null;
       speichere();
       render();
       toast('Fahrt verworfen');
@@ -4265,7 +4362,7 @@
       $('menue-dlg').querySelectorAll('a.knopf').forEach(a => a.addEventListener('click', () => $('menue-dlg').close()));
       $('menue-dlg').querySelectorAll('button[data-m]').forEach(k => k.addEventListener('click', () => {
         $('menue-dlg').close();
-        ({ alle: zeigeAlle, adhoc: oeffneAdhoc, einstellungen: oeffneEinstellungen, simulation: oeffneSimulation, preise: zeigePreise, info: zeigeInfo })[k.dataset.m]();
+        ({ alle: zeigeAlle, reise: zeigeReise, adhoc: oeffneAdhoc, einstellungen: oeffneEinstellungen, simulation: oeffneSimulation, preise: zeigePreise, info: zeigeInfo })[k.dataset.m]();
       }));
       // Route ab hier
       $('adhoc-form').querySelectorAll('[data-start]').forEach(k => k.addEventListener('click', () => {
@@ -4294,7 +4391,7 @@
       $('adhoc-entfernen').addEventListener('click', entferneAdhoc);
       // Karte
       $('karte-knopf').addEventListener('click', () => zeigeKarte(null));
-      $('reise-knopf').addEventListener('click', zeigeReise);
+      $('ankunft-knopf').addEventListener('click', zeigeAnkunft);
       $('reise-zurueck').addEventListener('click', () => history.back());
       $('reise-detail-zurueck').addEventListener('click', () => history.back());
       $('tt-zurueck').addEventListener('click', () => history.back());
@@ -4352,6 +4449,7 @@
       $('zurueck').addEventListener('click', () => history.back());
       // Zurück schließt nur die oberste Seite (z. B. Details über der Karte → zurück zur Karte)
       window.addEventListener('popstate', () => {
+        if (nurAnkunft && !$('reise-seite').hidden) { nurAnkunft = false; schliesseReise(); return; }
         if (!$('reise-seite').hidden && !$('reise-detail').hidden) { $('reise-detail').hidden = true; return; }
         const offen = ['detail', 'info-seite', 'preise-seite', 'karte-seite', 'alle-seite', 'reise-seite', 'tt-seite'].filter(id => !$(id).hidden);
         if (!offen.length) return;
@@ -4437,6 +4535,8 @@
       if (zustand.richtung !== 'hin' && zustand.richtung !== 'rueck') zustand.richtung = 'hin';
       if (!await ladeDaten(false)) return;
       render();
+      uebernimmUebergabe();
+      window.addEventListener('hashchange', uebernimmUebergabe);   // App war schon offen
       if (!zustand.sim.aktiv) holeStandort();
       setTimeout(leseAdapterStill, 4000);   // laufende Fahrt: Akku ohne Tippen, sobald der Standort da ist
 
@@ -4458,7 +4558,7 @@
     window.ladeplanung = {
       berechneListe, projiziere, haversine, punktBeiKm, mapsUrl, abrpUrl, energieAnteile, energieKwh, streckenwerte, bedarf,
       routenTeile, routenZwischen, zieleVon, simPunkte, preisKurz, preisEintrag, landVon, prognose, tempo, leseAdapter,
-      kumuliere, duenneAus, fuegeAdhocEin, merkeReisePunkt, reiseVergessenSeit, pruefeVergesseneReise, starteReise, messLuecke, zeigeVerbrauchDetail, archiviereReise, holeVerkehr, ankunftSchaetzung, aktuelleAnkunft, zeigeAnkunftDetail, tomtomZaehle, tomtomStand, testeBelegung, holeBelegung, ttZuordnung, ttInfo, schalteVerkehrKarte, reiseStatistik, reiseStopps, merkeReiseAkku, renderReise, zeigeReise, tagesKorrektur, modellProzent, pruefeAutoStart, reiseZusammenfassung, zustandNeuLesen, ladenZwischen, zielEintrag, leseAdapterStill, adapterStillZuruecksetzen: () => { adapterStillZuletzt = 0; }, merkeMesspunkt, verbrauchsTempo, sendeMesswerte, bekannteAbschnitte, akkuProfil, bedarf, akkuJetzt, adhocRichtung, uebernehmenUrl, zeigeKarte, durchMontBlanc, berechneAdhoc,
+      kumuliere, duenneAus, fuegeAdhocEin, merkeReisePunkt, reiseVergessenSeit, pruefeVergesseneReise, starteReise, messLuecke, zeigeVerbrauchDetail, archiviereReise, holeVerkehr, ankunftSchaetzung, aktuelleAnkunft, zeigeAnkunftDetail, tomtomZaehle, tomtomStand, testeBelegung, holeBelegung, ttZuordnung, ttInfo, schalteVerkehrKarte, reiseStatistik, reiseStopps, merkeReiseAkku, renderReise, zeigeReise, tagesKorrektur, modellProzent, pruefeAutoStart, reiseZusammenfassung, zustandNeuLesen, ladenZwischen, zielEintrag, leseAdapterStill, adapterStillZuruecksetzen: () => { adapterStillZuletzt = 0; }, merkeMesspunkt, verbrauchsTempo, sendeMesswerte, bekannteAbschnitte, akkuProfil, bedarf, akkuJetzt, liesUebergabe, uebernimmUebergabe, uebergabeKorrektur, adhocRichtung, uebernehmenUrl, zeigeKarte, durchMontBlanc, berechneAdhoc,
       get adhocRoute() { return adhocRoute; }, set adhocRoute(r) { adhocRoute = r; },
       get fremde() { return fremde; },
       get preise() { return preise; },
