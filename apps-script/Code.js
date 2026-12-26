@@ -1,6 +1,9 @@
 /**
  * Ladeplanung Cupra Born — Apps Script, an das Sheet „Ladestationen" gebunden.
  *
+ * Version 0.28.0 — Gemerkte Ergebnisse (UMWEG_…, EINGABE_…) stehen im Blatt „Zwischenspeicher" statt in den
+ *                  Skripteigenschaften (über 50 Einträge ließen sich dort nicht mehr bearbeiten, 26.12.2026). Vorhandene
+ *                  Werte ziehen beim ersten Zugriff um. Schlüssel bleiben in den Skripteigenschaften.
  * Version 0.27.2 — Umwege: Fahrtrichtung 360° als 0° (ORS lehnte 360 mit HTTP 500 ab, p030 hin).
  * Version 0.27.1 — Umwege schneller: 1,1 s Pause je Abfrage (Abfrage selbst ≈ 0,5 s → unter 40/min), 4,5 min je Lauf
  *                  (erster echter Lauf 24.10.2026: 66 von 219 in einem Lauf).
@@ -11,7 +14,7 @@
  *                  Start oder Ziel kein Umweg (man ist dort ohnehin).
  * Version 0.26.0 — Umwege je Station und Fahrtrichtung (Christof 24.10.2026: „schnell entscheiden, zu welcher Ladestation ich
  *                  fahre"): ORS A → B gegen A → Station → B, A/B 30 km vor/nach der Station, Weg frei gewählt (Parallel-
- *                  Autobahn A 5/A 67 zählt so als sinnvolle Route). Gemerkt in den Skripteigenschaften, in routes.json je
+ *                  Autobahn A 5/A 67 zählt so als sinnvolle Route). Gemerkt (seit 0.28.0 im Blatt „Zwischenspeicher"), in routes.json je
  *                  Zuordnung „umweg": { hin: [min, km], rueck: [min, km] }. Wartung → „Umwege berechnen".
  * Version 0.25.0 — Seite „Meine Fahrten" (?seite=fahrten, Christof 22.10.2026: „schnell sehen, wie lange so eine Fahrt dauert –
  *                  Fahren + Laden + Pause + Stau"): je Ziel Ø Unterwegs mit Anteilen, darunter die einzelnen Fahrten (aufklappbar).
@@ -82,7 +85,7 @@
  * Grundlage: Umsetzungsbrief v5.0, Stufe 1.
  */
 
-const VERSION = '0.27.2';
+const VERSION = '0.28.0';
 
 // Das Sheet „Ladestationen". In der Web-App gibt es kein aktives Sheet, daher Rückfall auf die ID.
 const SHEET_ID = '1t7mFq1DEODDg_8TQ3rWCGfjkNyJXm0jL5kZSI2AWeaE';
@@ -469,7 +472,7 @@ function wartungAusfuehren(aktion, wert) {
 /** Zustand für die Wartungsseite: Stationen, Routen (aktuell oder neu zu berechnen), letzte Veröffentlichung. */
 function wartungStatus_() {
   const ss = tabelle_();
-  const props = PropertiesService.getScriptProperties();
+  const speicher = speicherOeffnen_();
   const status = { punkte: 0, ohneKoordinaten: 0, nichtAufloesbar: 0, ohneRoute: [], routen: [], letzterExport: '' };
 
   const punkte = ss.getSheetByName(BLATT_PUNKTE);
@@ -496,7 +499,7 @@ function wartungStatus_() {
       const standRoh = z[sp.Stand - 1];
       const stand = standRoh instanceof Date ? Utilities.formatDate(standRoh, 'Europe/Zurich', 'dd.MM.yyyy HH:mm') : String(standRoh);
       const eingabe = [f('Start'), f('Via'), f('Ziel')].join('|');
-      const aktuell = stand !== '' && stand.indexOf('Fehler') !== 0 && props.getProperty('EINGABE_' + id) === eingabe + '#f' + LINIEN_FORMAT;
+      const aktuell = stand !== '' && stand.indexOf('Fehler') !== 0 && speicher.werte['EINGABE_' + id] === eingabe + '#f' + LINIEN_FORMAT;
       status.routen.push({ id: id, name: f('Name'), laenge: f('Länge km'), stand: stand, aktuell: aktuell });
     });
   }
@@ -507,7 +510,7 @@ function wartungStatus_() {
       const json = JSON.parse(text);
       status.letzterExport = json.erzeugt || '';
       const aufgaben = umwegAufgaben_(json);
-      status.umwege = { alle: aufgaben.length, fertig: umwegAnhaengen_(json, aufgaben, props.getProperties()).fertig };
+      status.umwege = { alle: aufgaben.length, fertig: umwegAnhaengen_(json, aufgaben, speicher.werte).fertig };
     }
   } catch (e) {
     status.letzterExport = '';
@@ -2145,6 +2148,7 @@ function berechneRoutenIntern_(erzwingen) {
     return;
   }
 
+  const speicher = speicherOeffnen_();
   const meldungen = ergaenzeRoutenAusLinks_(blatt); // Zeilen nur mit Maps-Link → Start/Via/Ziel, Name, id
   const sp = spaltenIndex_(blatt);
   const werte = blatt.getRange(2, 1, blatt.getLastRow() - 1, blatt.getLastColumn()).getValues();
@@ -2166,7 +2170,7 @@ function berechneRoutenIntern_(erzwingen) {
     const eingabe = [feld('Start'), feld('Via'), feld('Ziel')].join('|');
     const stand = feld('Stand');
     // Das Linienformat gehört zum Fingerabdruck: ändert sich die Rechnung, wird automatisch neu berechnet.
-    const aktuell = stand !== '' && stand.indexOf('Fehler') !== 0 && props.getProperty('EINGABE_' + id) === eingabe + '#f' + LINIEN_FORMAT;
+    const aktuell = stand !== '' && stand.indexOf('Fehler') !== 0 && speicher.werte['EINGABE_' + id] === eingabe + '#f' + LINIEN_FORMAT;
     if (aktuell && !erzwingen) { meldungen.push(id + ': unverändert, übersprungen'); continue; }
 
     if (Date.now() - start > MAX_START_NEUE_ROUTE_MS) { abgebrochen = true; break; }
@@ -2208,7 +2212,7 @@ function berechneRoutenIntern_(erzwingen) {
       setze('Länge km', runde_(route.distanz_m / 1000, 1));
       setze('Fahrzeit', formatiereDauer_(route.dauer_s));
       setze('Stand', Utilities.formatDate(new Date(), 'Europe/Zurich', 'dd.MM.yyyy HH:mm'));
-      props.setProperty('EINGABE_' + id, eingabe + '#f' + LINIEN_FORMAT);
+      speicher.setze('EINGABE_' + id, eingabe + '#f' + LINIEN_FORMAT);
 
       meldungen.push(id + ': ' + letzter[2] + ' km, Anstieg ' + letzter[3] + ' m hin / ' + letzter[4] +
         ' m rück, ' + voll.length + ' → ' + linie.length + ' Stützpunkte');
@@ -2631,6 +2635,58 @@ function istOhneRouteStatus_(status) {
 const RASTSTAETTE_MAX_KM = 0.5;
 const RASTSTAETTE_MUSTER = /rastst[äa]tte|rasthof|rastanlage|rastplatz|autobahn|autogrill|aire de service|area di servizio/i;
 
+// SPEICHER-START
+// Gemerkte Rechenergebnisse im Blatt „Zwischenspeicher" (v0.28.0). Schlüssel (API, Token) bleiben in den Skripteigenschaften.
+const BLATT_SPEICHER = 'Zwischenspeicher';
+const SPEICHER_PRAEFIXE = /^(UMWEG_|EINGABE_)/;
+
+/** Gibt { werte, setze(schluessel, wert) } zurück; zieht alte Werte aus den Skripteigenschaften um. */
+function speicherOeffnen_() {
+  const ss = tabelle_();
+  let blatt = ss.getSheetByName(BLATT_SPEICHER);
+  if (!blatt) {
+    blatt = ss.insertSheet(BLATT_SPEICHER, ss.getNumSheets());
+    blatt.getRange(1, 1, 1, 2).setValues([['Schlüssel', 'Wert']]);
+    blatt.setFrozenRows(1);
+  }
+  const werte = {};
+  const zeilen = {};
+  let letzte = Math.max(1, blatt.getLastRow());
+  if (letzte >= 2) {
+    blatt.getRange(2, 1, letzte - 1, 2).getValues().forEach(function (z, i) {
+      if (z[0] === '') return;
+      werte[z[0]] = String(z[1]);
+      zeilen[z[0]] = i + 2;
+    });
+  }
+  const schreibe = function (ab, liste) {
+    const fehlt = ab + liste.length - 1 - blatt.getMaxRows();
+    if (fehlt > 0) blatt.insertRowsAfter(blatt.getMaxRows(), fehlt);
+    blatt.getRange(ab, 1, liste.length, 2).setNumberFormat('@').setValues(liste);
+  };
+  const setze = function (schluessel, wert) {
+    const zeile = zeilen[schluessel] || (zeilen[schluessel] = ++letzte);
+    werte[schluessel] = String(wert);
+    schreibe(zeile, [[schluessel, String(wert)]]);
+  };
+
+  // Umzug: erst ins Blatt schreiben, dann löschen – bricht etwas ab, geht nichts verloren.
+  const props = PropertiesService.getScriptProperties();
+  const alle = props.getProperties();
+  const alt = Object.keys(alle).filter(function (k) { return SPEICHER_PRAEFIXE.test(k); });
+  if (alt.length) {
+    const neu = alt.filter(function (k) { return !(k in werte); });
+    if (neu.length) {
+      schreibe(letzte + 1, neu.map(function (k) { return [k, String(alle[k])]; }));
+      neu.forEach(function (k) { werte[k] = String(alle[k]); zeilen[k] = ++letzte; });
+    }
+    SpreadsheetApp.flush();
+    alt.forEach(function (k) { props.deleteProperty(k); });
+  }
+  return { werte: werte, setze: setze };
+}
+// SPEICHER-ENDE
+
 /** Gibt { meldungen, json, fehler } zurück — das Formular zeigt daraus die Zuordnung an. */
 function exportJson(optionen) {
   const ui = meldungsUi_();
@@ -2696,13 +2752,14 @@ function exportJson(optionen) {
 
     json = baueExport_(routen, punkte, new Date().toISOString());
     // Umwege: gemerkte anhängen; über Wartung → „Umwege berechnen" fehlende mit ORS rechnen (Zeitlimit beachtet)
-    const props = PropertiesService.getScriptProperties();
+    const speicher = speicherOeffnen_();
     const aufgaben = umwegAufgaben_(json);
     if (optionen && optionen.umwegeRechnen) {
-      const erg = berechneUmwege_(aufgaben, props.getProperties(), props.getProperty('ORS_API_KEY'), function (k, v) { props.setProperty(k, v); });
+      const erg = berechneUmwege_(aufgaben, speicher.werte,
+        PropertiesService.getScriptProperties().getProperty('ORS_API_KEY'), speicher.setze);
       meldungen.push('Umwege: ' + erg.neu + ' neu berechnet' + (erg.fehler.length ? ', Fehler: ' + erg.fehler.slice(0, 5).join('; ') : ''));
     }
-    const umwege = umwegAnhaengen_(json, aufgaben, props.getProperties());
+    const umwege = umwegAnhaengen_(json, aufgaben, speicher.werte);
     meldungen.push('Umwege: ' + umwege.fertig + ' von ' + aufgaben.length + ' fertig' +
       (umwege.fertig < aufgaben.length ? ' – Wartung → „Umwege berechnen" (bei „Zeitlimit" nochmal tippen)' : ''));
     if (umwege.auffaellig.length) meldungen.push('Umweg auffällig (Richtung/Koordinaten prüfen): ' + umwege.auffaellig.join(', '));
