@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <!--
   Ladeplanung Cupra Born — PWA
+  Version 0.47.1 — „Ans Auto senden" geht wieder: Cupra-Ziel legt die MacroDroid-Adresse seit 4.11.2026 in seinem Apps Script
+                   ab, die Ladeplanung suchte sie noch im Handy-Speicher und blendete den Knopf aus. Jetzt derselbe Weg
+                   wie dort (Schlüssel aus Cupra-Ziel). Fehlt der TomTom-Schlüssel oder die Verbindung zu Cupra-Ziel, steht
+                   das in den Details; Chrome wird gebeten, den Speicher dauerhaft zu halten.
   Version 0.47.0 — Übergabe aus der App „Fahrtenbuch" (Christof 26.12.2026: Aufzeichnung läuft nur noch dort): „Laden planen"
                    öffnet die App mit #akku=…; Akku jetzt, Ort und echter Verbrauch seit dem Laden kommen von dort. Der
                    Adapter wird hier dabei ausgeschaltet (er verträgt nur eine Verbindung). Oben „Ankunft" (Ankunft und Stau)
@@ -505,7 +509,7 @@
     <div class="aktionen">
       <button id="d-auto" class="knopf haupt" type="button" hidden>Ans Auto senden</button>
       <button id="d-mycupra" class="knopf haupt" type="button">In My CUPRA öffnen</button>
-      <p class="klein-hinweis" id="d-mycupra-hinweis">Kopiert die Adresse und öffnet My CUPRA auf der Karte – dort Suche → Einfügen → An Fahrzeug senden.</p>
+      <p class="klein-hinweis" id="d-mycupra-hinweis">Kopiert die Adresse und öffnet My CUPRA auf der Karte – dort Suche → Einfügen → An Fahrzeug senden. Für „Ans Auto senden“ fehlt der Schlüssel: in Cupra-Ziel unter Einstellungen eintragen.</p>
       <button id="d-kopieren" class="knopf" type="button">Adresse kopieren</button>
       <a id="d-uebernehmen" class="knopf haupt" target="_blank" rel="noopener" hidden>In meine Liste übernehmen</a>
       <button id="d-karte" class="knopf" type="button">Auf interner Karte</button>
@@ -812,7 +816,7 @@
   <script>
     'use strict';
 
-    const APP_VERSION = '0.47.0';
+    const APP_VERSION = '0.47.1';
     const QUER_MAX_KM = 10;         // darüber: Luftlinien-Hinweis (passend zum 10-km-Korridor der Zuordnung)
     const AUSBLENDEN_KM = 1;        // Punkte bis 1 km voraus ausblenden — dort steht man gerade
     const ERDRADIUS_KM = 6371.0088;
@@ -1911,8 +1915,8 @@
       // von der Karte „Alle Ladepunkte" (nicht an der Strecke): leere Zeilen wie Lage/Akkubedarf weglassen
       for (const [k, v] of felder) if (!e.ausAlle || (v && v !== '–')) dl.append(el('dt', '', k), el('dd', '', v));
 
-      // Ans Auto senden nur mit Webhook aus Cupra-Ziel; dann ist „In My CUPRA öffnen" der zweite Weg
-      const mitWebhook = !!cupraWebhook();
+      // Ans Auto senden nur mit Verbindung aus Cupra-Ziel (Schlüssel); dann ist „In My CUPRA öffnen" der zweite Weg
+      const mitWebhook = !!sendeWeg();
       $('d-auto').hidden = !mitWebhook;
       $('d-mycupra').className = mitWebhook ? 'knopf' : 'knopf haupt';
       $('d-mycupra-hinweis').hidden = mitWebhook;   // mit Webhook kein Hinweis (Christof 22.10.2026)
@@ -2748,8 +2752,9 @@
     async function zeigeBelegung(p) {
       const box = $('d-belegung');
       box.replaceChildren();
-      box.hidden = !tomtomSchluessel() || !!p.ziel;
+      box.hidden = !!p.ziel;
       if (box.hidden) return;
+      if (!tomtomSchluessel()) { box.append('Belegung: TomTom-Schlüssel fehlt', el('small', '', '☰ → Einstellungen → Verkehr (TomTom)')); return; }
       box.textContent = 'Belegung wird abgefragt …';
       try {
         const info = await holeBelegung(p);
@@ -4179,10 +4184,11 @@
     }
 
     /**
-     * Ans Auto senden (v0.33.0) über den MacroDroid-Webhook, den Cupra-Ziel in seinen Einstellungen speichert
-     * (gleicher Ursprung obitusde.github.io → gleicher localStorage). Webhook …/cupra?ziel=<Adresse>, no-cors
-     * (Antwort nicht lesbar, Bestätigung zeigt MacroDroid). Makro und Koordinaten: obitusde/cupra-ziel, Ordner macrodroid/.
+     * Ans Auto senden (v0.33.0, seit v0.47.1 wie Cupra-Ziel ab v0.4.0): App → Apps Script von Cupra-Ziel → MacroDroid.
+     * Den Schlüssel speichert Cupra-Ziel (gleicher Ursprung obitusde.github.io → gleicher localStorage), die
+     * MacroDroid-Adresse liegt nur im Script. Rückfall: alter lokaler Webhook, no-cors. Bestätigung zeigt MacroDroid.
      */
+    const CUPRA_SCHLUESSEL_SPEICHER = 'cupra-ziel.schluessel', CUPRA_DIENST = '/cupra-ziel/apps-script/deployment-id.txt';
     const WEBHOOK_SPEICHER = 'cupra-ziel.webhook';
     const WEBHOOK_MUSTER = /^https:\/\/trigger\.macrodroid\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_-]+$/;
     const SENDEN_SPERRE_MS = 20000;
@@ -4190,22 +4196,39 @@
       try { const w = (localStorage.getItem(WEBHOOK_SPEICHER) || '').trim(); return WEBHOOK_MUSTER.test(w) ? w : ''; }
       catch (e) { return ''; }
     }
+    function cupraSchluessel() {
+      try { return (localStorage.getItem(CUPRA_SCHLUESSEL_SPEICHER) || '').trim(); } catch (e) { return ''; }
+    }
+    /** 'script' = über das Apps Script von Cupra-Ziel, 'direkt' = alter lokaler Webhook, '' = nicht möglich. */
+    function sendeWeg() { return cupraSchluessel() ? 'script' : cupraWebhook() ? 'direkt' : ''; }
+    /** Ziel an das Apps Script von Cupra-Ziel; wirft mit dessen Fehlertext (z. B. „Schlüssel falsch"). */
+    async function sendeUeberScript(text) {
+      const r = await fetch(CUPRA_DIENST + '?t=' + Date.now(), { cache: 'no-store' });
+      const id = r.ok ? (await r.text()).trim() : '';
+      if (!/^[A-Za-z0-9_-]{20,}$/.test(id)) throw new Error('Cupra-Ziel nicht erreichbar');
+      // Text-Körper ohne eigene Kopfzeilen: keine CORS-Vorabprüfung (kann Apps Script nicht beantworten)
+      const antwort = await fetch('https://script.google.com/macros/s/' + id + '/exec',
+        { method: 'POST', body: JSON.stringify({ schluessel: cupraSchluessel(), aktion: 'senden', ziel: text }) });
+      const j = await antwort.json();
+      if (!j.ok) throw new Error(j.fehler || 'unbekannter Fehler');
+    }
     let letzterVersand = { text: '', zeit: 0 };
     async function sendeAnsAuto() {
       const text = detailPunkt && detailPunkt.adresse;
       if (!text) { toast('Keine Adresse vorhanden'); return; }
-      const w = cupraWebhook();
-      if (!w) { oeffneMyCupra(); return; }
+      const weg = sendeWeg();
+      if (!weg) { oeffneMyCupra(); return; }
       if (letzterVersand.text === text && Date.now() - letzterVersand.zeit < SENDEN_SPERRE_MS) { toast('Wird schon gesendet …'); return; }
       letzterVersand = { text: text, zeit: Date.now() };
       toast('Wird ans Auto gesendet …');
       try {
-        await fetch(w + '?ziel=' + encodeURIComponent(text), { mode: 'no-cors', cache: 'no-store' });
+        if (weg === 'script') await sendeUeberScript(text);
+        else await fetch(cupraWebhook() + '?ziel=' + encodeURIComponent(text), { mode: 'no-cors', cache: 'no-store' });
         toast('An MacroDroid geschickt – My CUPRA öffnet gleich. Handy entsperrt lassen.');
       } catch (e) {
         letzterVersand.zeit = 0;
-        toast('Nicht gesendet (kein Netz?) – Adresse wird kopiert');
-        setTimeout(oeffneMyCupra, 1500);
+        toast('Nicht gesendet (' + (e instanceof TypeError ? 'kein Netz?' : e.message) + ') – Adresse wird kopiert');
+        setTimeout(oeffneMyCupra, 2500);
       }
     }
 
@@ -4532,6 +4555,8 @@
       $('m-fahrten').href = FORMULAR_URL + '?seite=fahrten';
       // offline: zuletzt geladene Seite und Daten aus dem Zwischenspeicher des Service Workers
       if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+      // Schlüssel nicht wegräumen lassen (am 4.11.2026 war der Handy-Speicher weg)
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* egal */ }
       if (zustand.richtung !== 'hin' && zustand.richtung !== 'rueck') zustand.richtung = 'hin';
       if (!await ladeDaten(false)) return;
       render();
