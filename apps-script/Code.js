@@ -1,6 +1,9 @@
 /**
  * Ladeplanung Cupra Born — Apps Script, an das Sheet „Ladestationen" gebunden.
  *
+ * Version 0.29.0 — Spalten „50 kW“, „75 kW“, „ab 100 kW“ (ja = gibt es dort) neben „kW“ (Christof 28.12.2026: nach Leistung
+ *                  aufteilen). Wartung → „Leistungen eintragen“ füllt sie einmal aus TomTom (Stand 27.12.2026), mit Sicherung des
+ *                  Blatts; routes.json je Punkt „leistungen“: [50, 75, 100]. Leere Spalten → aus „kW“ abgeleitet.
  * Version 0.28.0 — Gemerkte Ergebnisse (UMWEG_…, EINGABE_…) stehen im Blatt „Zwischenspeicher" statt in den
  *                  Skripteigenschaften (über 50 Einträge ließen sich dort nicht mehr bearbeiten, 26.12.2026). Vorhandene
  *                  Werte ziehen beim ersten Zugriff um. Schlüssel bleiben in den Skripteigenschaften.
@@ -85,7 +88,7 @@
  * Grundlage: Umsetzungsbrief v5.0, Stufe 1.
  */
 
-const VERSION = '0.28.0';
+const VERSION = '0.29.0';
 
 // Das Sheet „Ladestationen". In der Web-App gibt es kein aktives Sheet, daher Rückfall auf die ID.
 const SHEET_ID = '1t7mFq1DEODDg_8TQ3rWCGfjkNyJXm0jL5kZSI2AWeaE';
@@ -107,7 +110,8 @@ let MELDUNGS_PUFFER = null;
 
 // Reihenfolge im Blatt (Christof, 18.09.2026): was er von Hand pflegt vorne, was das Script füllt hinten.
 // Das Script liest und schreibt nach Spaltennamen; ordneSpalten_() bringt ein älteres Blatt in diese Reihenfolge.
-const SPALTEN_PUNKTE = ['id', 'Maps-Link', 'Name', 'Straße', 'Notiz', 'kW', 'Anzahl', 'Richtung', 'Favorit',
+const SPALTEN_PUNKTE = ['id', 'Maps-Link', 'Name', 'Straße', 'Notiz', 'kW', '50 kW', '75 kW', 'ab 100 kW',
+  'Anzahl', 'Richtung', 'Favorit',
   'Betreiber', 'Adresse', 'Lat', 'Lon', 'Status'];
 
 /** Zeile in der Reihenfolge von SPALTEN_PUNKTE aus einem Objekt { Spaltenname: Wert }. */
@@ -441,6 +445,7 @@ function wartungAusfuehren(aktion, wert) {
   const ablaeufe = {
     route_link: [function () { legeRouteAusLinkAn_(wert); }, berechneRouten, exportJson],
     export: [exportJson],
+    leistungen: [trageLeistungenEin_, exportJson],
     umwege: [function () { exportJson({ umwegeRechnen: true }); }],
     links: [aufloeseLinks, exportJson],
     routen: [routenVorgabenUebernehmen, berechneRouten, exportJson],
@@ -1456,6 +1461,7 @@ function punkteBlattMitIndex_() {
   const blatt = tabelle_().getSheetByName(BLATT_PUNKTE);
   if (!blatt) throw new Error('Blatt „' + BLATT_PUNKTE + '" fehlt');
   spalteSicherstellen_(blatt, 'Straße');
+  LEISTUNGEN.forEach(function (l) { spalteSicherstellen_(blatt, l.spalte); });
   return { blatt: blatt, sp: spaltenIndex_(blatt) };
 }
 
@@ -1474,6 +1480,94 @@ function ordneSpalten_(blatt) {
   }
   if (verschoben) SpreadsheetApp.flush();
   return verschoben;
+}
+
+// ---------------------------------------------------------------------------
+// Leistungen je Station (Script v0.29.0, Christof 28.12.2026): Spalten „50 kW", „75 kW", „ab 100 kW" mit „ja".
+// TomTom nennt, welche Leistungen es gibt, nicht wie viele Säulen davon. Klassen: 40–59, 60–99, ab 100 kW.
+// ---------------------------------------------------------------------------
+
+const LEISTUNGEN = [
+  { spalte: '50 kW', wert: 50, ab: 40 },
+  { spalte: '75 kW', wert: 75, ab: 60 },
+  { spalte: 'ab 100 kW', wert: 100, ab: 100 },
+];
+
+/** CCS-Leistungen je Station laut TomTom, abgefragt am 27.12.2026 (p066 Tesla Savona: dort ohne Angabe). */
+const TOMTOM_KW = {
+  p001: [50], p002: [50], p004: [150], p005: [100], p006: [150, 400], p007: [180, 400], p008: [150], p009: [50],
+  p010: [300], p011: [50, 75, 150], p012: [50, 75, 150], p013: [150, 300], p014: [150], p015: [300], p016: [50, 300],
+  p017: [150, 300], p018: [300], p019: [150, 300], p022: [150], p023: [50, 300], p025: [75], p026: [300],
+  p027: [150, 300, 400], p028: [200, 400], p029: [50, 300], p030: [150, 300], p031: [50, 300], p033: [50, 300],
+  p036: [50, 75, 150], p037: [50, 75, 150], p038: [50, 300], p039: [50, 75, 150], p040: [50, 75, 150],
+  p041: [50, 75, 150], p042: [50, 75, 150], p043: [50, 300], p044: [250], p045: [250], p046: [125], p047: [250],
+  p048: [300], p049: [150], p050: [300], p051: [300], p052: [300], p053: [150, 300], p054: [130, 320], p055: [250],
+  p056: [200, 400], p059: [150], p060: [400], p061: [300], p062: [250], p063: [130], p064: [125], p065: [250],
+  p067: [50], p068: [400], p069: [150, 300], p070: [150], p071: [75], p072: [300], p073: [300], p074: [150, 300],
+  p075: [100], p076: [100], p077: [100], p078: [100], p079: [100], p080: [100], p081: [100], p082: [100],
+  p083: [100], p084: [100], p085: [100], p086: [100], p087: [400], p088: [100], p089: [100], p090: [100],
+  p091: [125], p058: [150], p024: [150], p092: [150, 400], p093: [300],
+};
+
+/** Klasse einer Leistung (50, 75, 100) oder null darunter. */
+function leistungsKlasse_(kw) {
+  const passend = LEISTUNGEN.filter(function (l) { return kw >= l.ab; });
+  return passend.length ? passend[passend.length - 1].wert : null;
+}
+
+/** Aus den drei Spalten (alles außer leer, „nein" und 0 gilt als ja); sind alle leer, aus der Spalte kW. */
+function leistungenAus_(zellen, kw) {
+  const ja = LEISTUNGEN.filter(function (l, i) {
+    return ['', 'nein', '0', 'false'].indexOf(String(zellen[i] === undefined ? '' : zellen[i]).trim().toLowerCase()) === -1;
+  }).map(function (l) { return l.wert; });
+  if (ja.length) return ja;
+  const klasse = kw ? leistungsKlasse_(kw) : null;
+  return klasse ? [klasse] : [];
+}
+
+/** Neue Werte einer Zeile oder null, wenn dort schon etwas steht (von Hand Geändertes bleibt). */
+function leistungsZeile_(id, zellen, kw) {
+  if (zellen.some(function (z) { return String(z).trim() !== ''; })) return null;
+  const tt = TOMTOM_KW[id];
+  const klassen = tt ? tt.map(leistungsKlasse_) : leistungenAus_(zellen, kw);
+  if (!klassen.some(function (k) { return k; })) return null;
+  return {
+    kw: tt ? Math.max.apply(null, tt) : kw,
+    zellen: LEISTUNGEN.map(function (l) { return klassen.indexOf(l.wert) !== -1 ? 'ja' : ''; }),
+  };
+}
+
+/** Wartung → „Leistungen eintragen": Blatt sichern, Spalten anlegen, leere Zeilen füllen, kW nach TomTom. */
+function trageLeistungenEin_() {
+  const t = punkteBlattMitIndex_();
+  if (t.blatt.getLastRow() < 2) throw new Error('Keine Stationen im Blatt');
+  if (ordneSpalten_(t.blatt)) t.sp = spaltenIndex_(t.blatt);
+  const bereich = t.blatt.getRange(2, 1, t.blatt.getLastRow() - 1, t.blatt.getLastColumn());
+  const aenderungen = [];
+  bereich.getValues().forEach(function (z, i) {
+    const id = String(z[t.sp.id - 1]).trim();
+    if (!id) return;
+    const altKw = zahlOderNull_(z[t.sp.kW - 1]);
+    const neu = leistungsZeile_(id, LEISTUNGEN.map(function (l) { return z[t.sp[l.spalte] - 1]; }), altKw);
+    if (neu) aenderungen.push({ zeile: i + 2, id: id, name: z[t.sp.Name - 1], altKw: altKw, neu: neu });
+  });
+  const ui = meldungsUi_();
+  if (!aenderungen.length) {
+    ui.alert('Leistungen', 'Nichts zu tun – überall steht schon etwas.', ui.ButtonSet.OK);
+    return;
+  }
+  const sicherung = 'Ladepunkte Sicherung ' + Utilities.formatDate(new Date(), 'Europe/Zurich', 'yyyy-MM-dd HH.mm.ss');
+  t.blatt.copyTo(t.blatt.getParent()).setName(sicherung);
+  aenderungen.forEach(function (a) {
+    LEISTUNGEN.forEach(function (l, i) { t.blatt.getRange(a.zeile, t.sp[l.spalte]).setValue(a.neu.zellen[i]); });
+    if (a.neu.kw && a.neu.kw !== a.altKw) t.blatt.getRange(a.zeile, t.sp.kW).setValue(a.neu.kw);
+  });
+  SpreadsheetApp.flush();
+  const kw = aenderungen.filter(function (a) { return a.neu.kw && a.neu.kw !== a.altKw; });
+  ui.alert('Leistungen', aenderungen.length + ' Stationen eingetragen, vorher gesichert im Blatt „' + sicherung + '".' +
+    (kw.length ? '\nkW nach TomTom geändert:\n' + kw.map(function (a) {
+      return a.id + ' ' + a.name + ': ' + (a.altKw || 'leer') + ' → ' + a.neu.kw;
+    }).join('\n') : ''), ui.ButtonSet.OK);
 }
 
 /** Hängt eine fehlende Spalte mit Kopf rechts an (z. B. „Straße" ab v0.16.0). */
@@ -2723,6 +2817,7 @@ function exportJson(optionen) {
     if (routen.length === 0) throw new Error('keine berechnete Route vorhanden');
 
     spalteSicherstellen_(punkteBlatt, 'Straße');
+    LEISTUNGEN.forEach(function (l) { spalteSicherstellen_(punkteBlatt, l.spalte); });
     if (ordneSpalten_(punkteBlatt)) meldungen.push('Spalten im Blatt „' + BLATT_PUNKTE + '" neu geordnet');
     const spP = spaltenIndex_(punkteBlatt);
     const punkte = [];
@@ -2739,6 +2834,7 @@ function exportJson(optionen) {
           lon: Number(feld('Lon')),
           betreiber: String(feld('Betreiber')).trim() || betreiberAusName_(String(feld('Name'))),
           kw: zahlOderNull_(feld('kW')),
+          leistungen: leistungenAus_(LEISTUNGEN.map(function (l) { return feld(l.spalte); }), zahlOderNull_(feld('kW'))),
           anzahl: zahlOderNull_(feld('Anzahl')),
           richtung: RICHTUNGEN.indexOf(String(feld('Richtung')).trim()) !== -1 ? String(feld('Richtung')).trim() : 'beide',
           favorit: String(feld('Favorit')).trim().toLowerCase() === 'ja',
@@ -2869,7 +2965,7 @@ function baueExport_(routen, punkte, zeitstempel) {
   });
 
   return {
-    version: '1.2', // 1.1: zuordnung um quer_km, strasse, raststaette; 1.2: routen um dauer_s, hoechster; punkte um strasse; zuordnung.umweg optional
+    version: '1.2', // punkte seit Script v0.29.0 mit leistungen; 1.1: zuordnung um quer_km, strasse, raststaette; 1.2: routen um dauer_s, hoechster; punkte um strasse; zuordnung.umweg optional
     erzeugt: zeitstempel,
     routen: routen.map(function (r) {
       const letzter = r.linie[r.linie.length - 1];

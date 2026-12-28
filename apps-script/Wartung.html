@@ -2,6 +2,7 @@
 <!--
   Ladeplanung — Seite „Wartung & Status": zeigt den Zustand und stößt Rechenschritte samt Folgeschritten an.
   Wird von doGet() in Code.js ausgeliefert (…/exec?seite=wartung).
+  Version 0.21.0 — „Leistungen eintragen“ (Spalten 50 / 75 / ab 100 kW, Script v0.29.0).
   Version 0.20.0 — „Umwege berechnen" (je Station Umweg in min und km, Script v0.26.0) und Stand im Status.
   Version 0.19.1 — Text „Fahrt beenden" statt „Angekommen".
   Version 0.19.0 — Auf dem Handy nicht mehr winzig: hochskalieren, wenn die Seite in Desktop-Breite erscheint.
@@ -97,6 +98,13 @@
       <h3>Änderungen aus dem Sheet veröffentlichen</h3>
       <p><b>Wann:</b> nachdem du etwas <b>direkt im Sheet</b> geändert hast, z. B. Notiz, kW, Richtung oder Favorit.</p>
       <button class="knopf" data-aktion="export">Veröffentlichen</button>
+    </div>
+
+    <div class="karte">
+      <h3>Leistungen eintragen</h3>
+      <p><b>Wann:</b> einmal. Legt im Blatt „Ladepunkte" die Spalten <b>50 kW</b>, <b>75 kW</b> und <b>ab 100 kW</b> an und trägt „ja" ein, wo es diese Säulen gibt (laut TomTom). Auch „kW" wird daran angepasst.</p>
+      <p class="leise">Vorher wird das Blatt kopiert. Zeilen, in denen schon etwas steht, bleiben unverändert – danach änderst du direkt im Sheet.</p>
+      <button class="knopf" data-aktion="leistungen">Eintragen und veröffentlichen</button>
     </div>
 
     <div class="karte">

@@ -1,6 +1,6 @@
 # Ladeplanung Cupra Born — Projektstand für Claude
 
-**Stand 26.12.2026** · App (`index.html`) v0.47.1 · Fahrt auswerten (`auswertung.html`) v0.10.0 · Apps Script (`apps-script/Code.js`) v0.28.0 · Veröffentlichen per GitHub Action (`.github/workflows/apps-script.yml`) v1.0.0 · Bundesdaten-Action (`.github/workflows/bundesdaten.yml`) v1.2.0
+**Stand 28.12.2026** · App (`index.html`) v0.47.1 · Fahrt auswerten (`auswertung.html`) v0.10.0 · Apps Script (`apps-script/Code.js`) v0.29.0 · Veröffentlichen per GitHub Action (`.github/workflows/apps-script.yml`) v1.0.0 · Bundesdaten-Action (`.github/workflows/bundesdaten.yml`) v1.2.0
 Ursprünglicher Auftrag: [`docs/Umsetzungsbrief_v5.0.md`](docs/Umsetzungsbrief_v5.0.md). Diese Datei beschreibt den **tatsächlichen** Stand inklusive aller späteren Entscheidungen und hat Vorrang vor dem Brief.
 
 ---
@@ -134,7 +134,9 @@ Christof pflegt über die App; Rechenschritte stößt er über **Wartung & Statu
 
 ## 7. Datenformate
 
-**Blatt `Ladepunkte`** (Reihenfolge seit v0.16.1: von Hand gepflegt vorne): `id | Maps-Link | Name | Straße | Notiz | kW | Anzahl | Richtung (hin/rueck/beide) | Favorit (ja) | Betreiber | Adresse | Lat | Lon | Status`. Das Script arbeitet nach Spaltennamen; `ordneSpalten_()` ordnet beim Export ein abweichendes Blatt um (eigene Zusatzspalten bleiben rechts). `Straße` pflegt Christof selbst (auch im Formular), **Nummern immer ohne Leerzeichen** („A96"; `ohneLeerzeichen_` gleicht auch ORS-Namen an, Trenner `,` `/` `;`): „A 8", mehrere „A 96, A 7" (Titel zeigt die, auf der die Route dort fährt), „–" = keine; leer → Straße der Route aus den ORS-Namen (`waehleStrasse_`). Spalte wird bei Bedarf angelegt (`spalteSicherstellen_`). Das Script schreibt nur leere Felder; `Notiz` nur beim Zusammenführen von Dubletten. `Richtung` bezieht sich auf die Route: `hin` = nur auf der Fahrt ab Morges erreichbar.
+**Blatt `Ladepunkte`** (Reihenfolge seit v0.16.1: von Hand gepflegt vorne): `id | Maps-Link | Name | Straße | Notiz | kW | 50 kW | 75 kW | ab 100 kW | Anzahl | Richtung (hin/rueck/beide) | Favorit (ja) | Betreiber | Adresse | Lat | Lon | Status`. Das Script arbeitet nach Spaltennamen; `ordneSpalten_()` ordnet beim Export ein abweichendes Blatt um (eigene Zusatzspalten bleiben rechts). `Straße` pflegt Christof selbst (auch im Formular), **Nummern immer ohne Leerzeichen** („A96"; `ohneLeerzeichen_` gleicht auch ORS-Namen an, Trenner `,` `/` `;`): „A 8", mehrere „A 96, A 7" (Titel zeigt die, auf der die Route dort fährt), „–" = keine; leer → Straße der Route aus den ORS-Namen (`waehleStrasse_`). Spalte wird bei Bedarf angelegt (`spalteSicherstellen_`). Das Script schreibt nur leere Felder; `Notiz` nur beim Zusammenführen von Dubletten. `Richtung` bezieht sich auf die Route: `hin` = nur auf der Fahrt ab Morges erreichbar.
+
+**Leistungen (Script v0.29.0, Christof 28.12.2026):** `50 kW`, `75 kW`, `ab 100 kW` = „ja“, wenn es dort solche Säulen gibt (Klassen 40–59, 60–99, ab 100). Wartung → „Leistungen eintragen“ (einmal) kopiert das Blatt („Ladepunkte Sicherung …“), füllt leere Zeilen aus `TOMTOM_KW` und gleicht `kW` an. Alle drei leer → aus `kW`. In `routes.json` je Punkt `leistungen: [50, 75, 100]`; genutzt von der App Bornfahrt (`obitusde/fahrtenbuch`, Seite „Stationen“), die `routes.json` und `preise.json` lädt. **Format der beiden Dateien nicht ohne Bornfahrt ändern.**
 
 **Blatt `Routen`:** `id | Name | Start | Via (;-getrennt) | Ziel | Länge km | Fahrzeit | Stand | Maps-Link`. Start/Via/Ziel als `lat,lon` (als Text schreiben, deutsches Gebietsschema!) oder Maps-Link.
 
